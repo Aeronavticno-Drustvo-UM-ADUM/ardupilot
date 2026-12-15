@@ -79,7 +79,7 @@ Examples:
   $(basename "$0") -d --asan plane              SITL plane, debug + AddressSanitizer
   $(basename "$0") -b MatekH743 plane --upload  build and flash a MatekH743
   $(basename "$0") --disable scripting -r plane SITL plane without Lua scripting
-  $(basename "$0") -b MatekH743 bootloader      bootloader for a board
+  $(basename "$0") -b MatekH743 bootloader      bootloader for a board (installed in Tools/bootloaders)
 
 Output: \$ARDUPILOT_DIR/build/<board>/bin/ (SITL: arduplane, arducopter, ...; boards: *.apj, *.hex)
 EOF
@@ -250,8 +250,20 @@ maint_only=0
 # plane includes VTOL (QuadPlane, tilt-rotor): there is no separate VTOL target
 (( ${#targets[@]} )) || targets=(plane)
 
-# --- clean ------------------------------------------------------------------------------------
+# --- bootloader -------------------------------------------------------------------------------
+# The firmware build embeds Tools/bootloaders/<board>_bl.bin. A board that has a hwdef-bl.dat but no
+# such file yet (e.g. a new board) gets its bootloader built and installed first.
 stamp="build/.build_ardupilot.$board.args"
+hwdef_dir="libraries/AP_HAL_ChibiOS/hwdef/$board"
+if (( ! bootloader )) && [[ -f "$hwdef_dir/hwdef-bl.dat" ]] && [[ ! -f "Tools/bootloaders/${board}_bl.bin" ]]; then
+    echo "==> Tools/bootloaders/${board}_bl.bin is missing: building the bootloader first"
+    run "$PY" Tools/scripts/build_bootloaders.py "$board"
+    # build_bootloaders.py leaves waf configured as a bootloader build: force a normal reconfigure
+    rm -f "$stamp"
+    (( dry )) || [[ -f "Tools/bootloaders/${board}_bl.bin" ]] || die "bootloader build for $board failed"
+fi
+
+# --- clean ------------------------------------------------------------------------------------
 if (( distclean )); then
     run "$PY" ./waf distclean
 fi
@@ -283,6 +295,15 @@ build+=("${waf_args[@]}" "${targets[@]}")
 start=$SECONDS
 run "${build[@]}"
 (( dry )) && exit 0
+
+# install the bootloader where the firmware build and the other tooling expect it (as build_bootloaders.py does)
+if (( bootloader )) && [[ -f "$hwdef_dir/hwdef-bl.dat" ]]; then
+    mkdir -p Tools/bootloaders
+    cp "build/$board/bin/AP_Bootloader.bin" "Tools/bootloaders/${board}_bl.bin"
+    cp "build/$board/bootloader/AP_Bootloader" "Tools/bootloaders/${board}_bl.elf"
+    "$PY" Tools/scripts/bin2hex.py --offset 0x08000000 "Tools/bootloaders/${board}_bl.bin" "Tools/bootloaders/${board}_bl.hex"
+    echo "==> installed Tools/bootloaders/${board}_bl.{bin,hex,elf}"
+fi
 
 echo "==> built in $((SECONDS - start)) s ($board, debug=$debug): $AP_DIR/build/$board/bin/"
 ls -l --time-style=+%F\ %T "build/$board/bin/" 2>/dev/null | tail -n +2 | awk '{print "    " $6 " " $7 "  " $NF}'
