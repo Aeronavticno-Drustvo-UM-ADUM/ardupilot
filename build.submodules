@@ -1,0 +1,26 @@
+# Submodules build.sh keeps checked out (one path per line, '#' starts a comment).
+# Anything not listed here is never fetched (build.sh passes --no-submodule-update to waf, which
+# would otherwise clone submodules in full). Add a line when a build needs more, e.g.
+# modules/Micro-CDR + modules/Micro-XRCE-DDS-Client (DDS), modules/gsoap.
+
+# build system / protocol
+modules/waf
+modules/mavlink
+
+# DroneCAN
+modules/DroneCAN/DSDL
+modules/DroneCAN/dronecan_dsdlc
+modules/DroneCAN/libcanard
+modules/DroneCAN/pydronecan
+
+# hardware boards (F4xx, H7xx)
+modules/ChibiOS
+modules/picolibc
+modules/lwip
+
+# filesystem: built into SITL and many boards
+modules/littlefs
+
+# unit tests / benchmarks
+modules/gtest
+modules/gbenchmark

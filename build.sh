@@ -7,15 +7,17 @@
 
 set -euo pipefail
 
+orig_args=("$@")
+
 AP_DIR="${ARDUPILOT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
-VENV="${ARDUPILOT_VENV:-$HOME/.venvs/ardupilot}"
+VENV="${ARDUPILOT_VENV:-$PWD/.arduenv}"
 JOBS="${JOBS:-$(nproc)}"
 
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [options] [target ...]
 
-Builds ArduPilot targets with waf. Default: SITL board, targets 'plane copter'.
+Builds ArduPilot targets with waf. Default: SITL board, target 'plane' (includes VTOL / QuadPlane).
 
 Targets (waf build commands; aliases in brackets):
   plane  copter  heli  rover  sub  blimp
@@ -50,17 +52,29 @@ Maintenance (run instead of building, unless targets are given too):
       --distclean          remove all build output (all boards), then build
       --list-boards        list the boards waf knows and exit
       --list-features      list the --enable/--disable feature names and exit
+      --docker             build inside the ARM toolchain container (docker/Dockerfile). Default for a hardware
+                           board when the host has no arm-none-eabi-gcc
+      --no-docker          never use the container
+      --rebuild-image      rebuild the container image and exit
+      --sync-submodules    update every submodule listed in build.submodules to its pinned commit
   -n, --dry-run            print the waf commands without running them
   -h, --help               show this help
 
 Environment:
   ARDUPILOT_DIR   ArduPilot checkout (default: the directory of this script)
   ARDUPILOT_VENV  Python venv with empy==3.3.4, pexpect, future, pymavlink
-                  (default: ~/.venvs/ardupilot)
+                  (default: .arduenv in the current directory)
   JOBS            default for --jobs
+  ARDUPILOT_DOCKER_IMAGE  container image name (default: ardupilot-build-arm; built on first use)
+  SUBMODULES_FILE submodule list (default: build.submodules next to this script)
+  SUBMODULE_DEPTH clone depth for submodules (default: 1; 0 = full history)
+
+Submodules: only those listed in build.submodules are fetched (shallow), automatically when
+missing. A listed submodule sitting on a different commit than pinned is only warned about;
+--sync-submodules resets it.
 
 Examples:
-  $(basename "$0")                              SITL plane + copter
+  $(basename "$0")                              SITL plane
   $(basename "$0") plane                        SITL plane only
   $(basename "$0") -d --asan plane              SITL plane, debug + AddressSanitizer
   $(basename "$0") -b MatekH743 plane --upload  build and flash a MatekH743
@@ -77,7 +91,7 @@ board=sitl
 targets=()
 cfg_args=()
 waf_args=()
-reconfigure=0 clean=0 distclean=0 upload=0 port="" dry=0 verbose=0
+use_docker=auto rebuild_image=0 sync_sub=0 reconfigure=0 clean=0 distclean=0 upload=0 port="" dry=0 verbose=0
 list_boards=0 list_features=0 bootloader=0 debug=0
 
 need() { [[ $# -ge 2 && -n "$2" ]] || die "option $1 needs a value (see -h)"; }
@@ -105,6 +119,10 @@ while [[ $# -gt 0 ]]; do
         --port) need "$@"; port="$2"; shift ;;
         -c|--clean) clean=1 ;;
         --distclean) distclean=1 ;;
+        --docker) use_docker=1 ;;
+        --no-docker) use_docker=0 ;;
+        --rebuild-image) rebuild_image=1 ;;
+        --sync-submodules) sync_sub=1 ;;
         --list-boards) list_boards=1 ;;
         --list-features) list_features=1 ;;
         -n|--dry-run) dry=1 ;;
@@ -124,14 +142,33 @@ done
 # --- environment checks -----------------------------------------------------------------------
 [[ -x "$AP_DIR/waf" ]] || die "No ArduPilot checkout at $AP_DIR (no waf there). Set ARDUPILOT_DIR."
 AP_DIR="$(cd "$AP_DIR" && pwd)"
+DOCKER_IMAGE="${ARDUPILOT_DOCKER_IMAGE:-ardupilot-build-arm}"
+if [[ "$use_docker" == auto ]]; then
+    use_docker=0
+    if [[ "$board" != sitl* && "$board" != linux && "$board" != native && -z "${BUILD_IN_DOCKER:-}" ]] \
+        && ! command -v arm-none-eabi-gcc >/dev/null && command -v docker >/dev/null; then
+        use_docker=1
+    fi
+fi
+[[ -z "${BUILD_IN_DOCKER:-}" ]] || use_docker=0
+if (( use_docker || rebuild_image )); then
+    command -v docker >/dev/null || die "docker not found."
+    if (( rebuild_image )) || ! docker image inspect "$DOCKER_IMAGE" >/dev/null 2>&1; then
+        echo "==> building container image $DOCKER_IMAGE"
+        docker build -t "$DOCKER_IMAGE" - < "$AP_DIR/docker/Dockerfile"
+    fi
+    (( rebuild_image )) && exit 0
+fi
 PY="$VENV/bin/python3"
-[[ -x "$PY" ]] || die "No Python venv at $VENV. Create it:
+(( use_docker )) || [[ -x "$PY" ]] || die "No Python venv at $VENV. Create it:
   python3 -m venv $VENV
-  $VENV/bin/pip install empy==3.3.4 pexpect future pymavlink setuptools"
-"$PY" -c "import em, pexpect, future" 2>/dev/null \
-    || die "$VENV lacks empy/pexpect/future. Run: $VENV/bin/pip install empy==3.3.4 pexpect future pymavlink"
-[[ -f "$AP_DIR/modules/waf/waf-light" ]] \
-    || die "Submodules not checked out. Run: git -C $AP_DIR submodule update --init --recursive"
+  $VENV/bin/pip install empy==3.3.4 pexpect future pymavlink intelhex setuptools"
+(( use_docker )) || "$PY" -c "import em, future, pymavlink" 2>/dev/null \
+    || die "$VENV lacks empy/future/pymavlink. Run: $VENV/bin/pip install empy==3.3.4 pexpect future pymavlink"
+# intelhex is needed only to build STM32 board firmware on the host (the container has it)
+if (( ! use_docker )) && [[ "$board" != sitl* && "$board" != linux && "$board" != native ]]; then
+    "$PY" -c "import intelhex" 2>/dev/null || die "$VENV lacks intelhex (needed for board builds). Run: $VENV/bin/pip install intelhex"
+fi
 
 export PATH="$VENV/bin:$PATH"   # waf and its generators pick up the venv python
 cd "$AP_DIR"
@@ -140,6 +177,49 @@ run() {
     echo "==> $*"
     (( dry )) || "$@"
 }
+
+# --- submodules -------------------------------------------------------------------------------
+# Fetch only the submodules listed in build.submodules, shallow. Missing ones are fetched
+# automatically; ones on an unexpected commit are updated only with --sync-submodules.
+SUBMODULES_FILE="${SUBMODULES_FILE:-$AP_DIR/build.submodules}"
+SUBMODULE_DEPTH="${SUBMODULE_DEPTH:-1}"
+[[ -f "$SUBMODULES_FILE" ]] || die "Submodule list $SUBMODULES_FILE not found."
+mapfile -t wanted < <(sed -E 's/#.*//; s/^[[:space:]]+|[[:space:]]+$//g; /^$/d' "$SUBMODULES_FILE")
+todo=()
+for m in "${wanted[@]}"; do
+    st="$(git submodule status -- "$m" 2>/dev/null | cut -c1)" || st=""
+    [[ -n "$st" ]] || die "'$m' in $SUBMODULES_FILE is not a submodule of this repo."
+    case "$st" in
+        -) todo+=("$m") ;;
+        +) if (( sync_sub )); then todo+=("$m"); else echo "WARNING: $m is not at the pinned commit (use --sync-submodules)" >&2; fi ;;
+        *) (( sync_sub )) && todo+=("$m") ;;
+    esac
+done
+if (( ${#todo[@]} )); then
+    depth=(); (( SUBMODULE_DEPTH > 0 )) && depth=(--depth "$SUBMODULE_DEPTH")
+    run git submodule update --init --recursive "${depth[@]}" -- "${todo[@]}"
+fi
+[[ -f modules/waf/waf-light ]] || (( dry )) || die "modules/waf is not checked out; is it listed in $SUBMODULES_FILE?"
+
+if (( use_docker )); then
+    tty=(); [[ -t 1 ]] && tty=(-t)
+    echo "==> running in container $DOCKER_IMAGE"
+    (( dry )) && echo "    (dry run: the container prints its waf commands)"
+    usb=()
+    if (( upload )); then
+        # live /dev (the board re-enumerates when it reboots into the bootloader), access limited to
+        # serial (ACM 166, USB-serial 188) and raw USB (189, for dfu-util); serial group for permissions
+        usb=(-v /dev:/dev --device-cgroup-rule='c 166:* rmw' --device-cgroup-rule='c 188:* rmw'
+             --device-cgroup-rule='c 189:* rmw')
+        for g in dialout uucp; do   # the serial-port group is dialout on Debian/Ubuntu, uucp on Arch
+            gid="$(getent group "$g" | cut -d: -f3)"
+            [[ -z "$gid" ]] || usb+=(--group-add "$gid")
+        done
+    fi
+    exec docker run --rm "${tty[@]}" "${usb[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp -e BUILD_IN_DOCKER=1 -e JOBS="$JOBS" \
+        -e ARDUPILOT_VENV=/opt/venv -v "$AP_DIR:$AP_DIR" -w "$AP_DIR" "$DOCKER_IMAGE" \
+        "$AP_DIR/$(basename "${BASH_SOURCE[0]}")" "${orig_args[@]}"
+fi
 
 if (( list_boards )); then
     "$PY" ./waf list_boards | tr ' ' '\n' | grep -v '^$' | column; exit 0
@@ -167,7 +247,8 @@ done
 
 maint_only=0
 (( (clean || distclean) && ${#targets[@]} == 0 )) && maint_only=1
-(( ${#targets[@]} )) || targets=(plane copter)
+# plane includes VTOL (QuadPlane, tilt-rotor): there is no separate VTOL target
+(( ${#targets[@]} )) || targets=(plane)
 
 # --- clean ------------------------------------------------------------------------------------
 stamp="build/.build_ardupilot.$board.args"
@@ -176,6 +257,7 @@ if (( distclean )); then
 fi
 
 # --- configure --------------------------------------------------------------------------------
+cfg_args+=(--no-submodule-update)   # submodules are managed above, shallow
 cfg_line="--board=$board ${cfg_args[*]}"
 current_board=""
 [[ -f build/c4che/_cache.py ]] && current_board="$(sed -nE "s/^BOARD = '(.*)'/\1/p" build/c4che/_cache.py)"
