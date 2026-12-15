@@ -15,7 +15,6 @@ modules/DroneCAN/pydronecan
 
 # hardware boards (F4xx, H7xx)
 modules/ChibiOS
-modules/picolibc
 modules/lwip
 
 # filesystem: built into SITL and many boards

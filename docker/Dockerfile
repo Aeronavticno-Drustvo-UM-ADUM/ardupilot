@@ -7,13 +7,14 @@
 # dfu-util: first-time flashing over the STM32 ROM DFU bootloader. Normal upload (--upload) is ArduPilot's
 # Tools/scripts/uploader.py over serial, which needs pyserial (below).
 # make: ChibiOS board builds (Tools/ardupilotwaf/chibios.py).
+# gcc, libc6-dev: host tools built during a board build (AP_Scripting binding generator in 4.7).
 # git: waf reads the version from it and picolibc.py resolves its submodule through it.
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install --no-install-recommends -y \
-        ca-certificates bzip2 git python3 python3-venv dfu-util make \
+        ca-certificates bzip2 git python3 python3-venv dfu-util make gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ADD --checksum=sha256:21134caa478bbf5352e239fbc6e2da3038f8d2207e089efc96c3b55f1edcd618 \
