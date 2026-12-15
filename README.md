@@ -1,6 +1,7 @@
 # ADUM ArduPilot
 
-ADUM's fork of [ArduPilot](https://github.com/ArduPilot/ardupilot), branch `adum-master`. The target is a
+ADUM's fork of [ArduPilot](https://github.com/ArduPilot/ardupilot), branch `adum-master`, based on the stable
+release `Plane-4.7.3` (branch rules: [ADUM_FORK.md](ADUM_FORK.md)). The target is a
 fixed-wing aircraft with VTOL (a three-rotor tilt-rotor, ArduPlane's QuadPlane) on an STM32F405 flight
 controller (1 MB flash), tested in SITL against the [LabFlight](../labflight) simulator.
 
@@ -26,6 +27,7 @@ about building this fork with `build.sh`.
 ```bash
 bash build.sh                       # SITL plane -> build/sitl/bin/arduplane
 bash build.sh -b MatekF405-Wing     # hardware board, builds in Docker if the host has no ARM toolchain
+bash build.sh MatekF405-Wing copter # same as -b: a bare board name selects the board
 ```
 
 The first run fetches the submodules it needs (see [Submodules](#submodules)) and compiles everything.
@@ -46,7 +48,9 @@ there is no separate VTOL target.
 | `tests`, `examples`, `replay`, `tool` | unit tests and the like |
 | `all` | every vehicle |
 
-Several targets can be given: `bash build.sh plane copter`.
+Several targets can be given: `bash build.sh plane copter`. Other waf commands pass through; an unknown
+name stops the script before waf runs. A bare word that is a board name (`--list-boards`, any case if
+unambiguous) selects the board like `-b`; giving both `-b` and a board name is an error.
 
 ## Common options
 
@@ -105,9 +109,10 @@ Not fetched by default: Micro-CDR, Micro-XRCE-DDS-Client (DDS / ROS 2) and gsoap
 
 STM32 boards need the ARM toolchain pinned by ArduPilot (GCC 10-2020-q4). If the host has no
 `arm-none-eabi-gcc`, `build.sh` runs itself in a Docker container that has it. The image is defined in
-[docker/Dockerfile](docker/Dockerfile) and built on first use. It holds the toolchain, `git`, `make`,
-`dfu-util` and a Python venv, and nothing else: the checkout is mounted at its host path and the container
-runs as your user.
+[docker/Dockerfile](docker/Dockerfile) and built on first use. It holds the toolchain, `git`, `make`, a
+native `gcc` (for host-side generators), `dfu-util` and a Python venv, and nothing else: the checkout is mounted at its host path and the container
+runs as your user. From a git worktree, the main repository's `.git` is mounted too. After a
+Dockerfile change, rebuild the image with `bash build.sh --rebuild-image`.
 
 ```bash
 bash build.sh -b MatekF405-Wing           # container is used automatically

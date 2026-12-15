@@ -15,7 +15,7 @@ JOBS="${JOBS:-$(nproc)}"
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [options] [target ...]
+Usage: $(basename "$0") [options] [BOARD] [target ...]
 
 Builds ArduPilot targets with waf. Default: SITL board, target 'plane' (includes VTOL / QuadPlane).
 
@@ -23,7 +23,10 @@ Targets (waf build commands; aliases in brackets):
   plane  copter  heli  rover  sub  blimp
   tracker [antennatracker]   periph [AP_Periph]   bootloader
   tests  examples  replay  tool  all [plane copter heli rover sub tracker blimp]
-  Any other name is passed to waf unchanged.
+  Any other waf command is passed to waf unchanged; an unknown name is an error.
+
+A bare word that is a board name (see --list-boards) selects the board, same as -b:
+  $(basename "$0") MatekF405-Wing copter   ==   $(basename "$0") -b MatekF405-Wing copter
 
 Board / configuration:
   -b, --board BOARD        target board (default: sitl). See --list-boards.
@@ -93,13 +96,14 @@ cfg_args=()
 waf_args=()
 use_docker=auto rebuild_image=0 sync_sub=0 reconfigure=0 clean=0 distclean=0 upload=0 port="" dry=0 verbose=0
 list_boards=0 list_features=0 bootloader=0 debug=0
+words=() board_opt=0
 
 need() { [[ $# -ge 2 && -n "$2" ]] || die "option $1 needs a value (see -h)"; }
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -h|--help) usage; exit 0 ;;
-        -b|--board) need "$@"; board="$2"; shift ;;
+        -b|--board) need "$@"; board="$2"; board_opt=1; shift ;;
         -d|--debug) debug=1; cfg_args+=(--debug) ;;
         --asan) cfg_args+=(--asan) ;;
         --ubsan) cfg_args+=(--ubsan) ;;
@@ -127,14 +131,7 @@ while [[ $# -gt 0 ]]; do
         --list-features) list_features=1 ;;
         -n|--dry-run) dry=1 ;;
         -*) die "unknown option '$1' (see -h)" ;;
-        *)
-            case "$1" in
-                tracker) targets+=(antennatracker) ;;
-                periph) targets+=(AP_Periph) ;;
-                bootloader) bootloader=1; targets+=(bootloader) ;;
-                all) targets+=(plane copter heli rover sub antennatracker blimp) ;;
-                *) targets+=("$1") ;;
-            esac ;;
+        *) words+=("$1") ;;   # board or target, classified once the checkout is known
     esac
     shift
 done
@@ -142,6 +139,37 @@ done
 # --- environment checks -----------------------------------------------------------------------
 [[ -x "$AP_DIR/waf" ]] || die "No ArduPilot checkout at $AP_DIR (no waf there). Set ARDUPILOT_DIR."
 AP_DIR="$(cd "$AP_DIR" && pwd)"
+
+# Bare words: board names (as waf list_boards gives them) select the board, aliases map to waf
+# commands, other waf commands pass through, anything else is an error.
+if (( ${#words[@]} )); then
+    wafpy="$VENV/bin/python3"; [[ -x "$wafpy" ]] || wafpy=python3
+    known_boards=" $(cd "$AP_DIR" && "$wafpy" ./waf list_boards 2>/dev/null | grep -v "finished successfully" | tr -s ' \n' ' ') "
+    waf_cmds=" $(cd "$AP_DIR" && "$wafpy" ./waf --help 2>/dev/null \
+        | sed -nE 's/^  ([A-Za-z_][A-Za-z0-9_-]*) +: .*/\1/p' | tr '\n' ' ') "
+    for w in "${words[@]}"; do
+        # a board name in the wrong case is accepted when it matches exactly one board
+        ci="$(tr ' ' '\n' <<<"$known_boards" | grep -ixF -- "$w" || true)"
+        [[ -n "$ci" && "$ci" != *$'\n'* && "$waf_cmds" != *" $w "* ]] && w="$ci"
+        case "$w" in
+            tracker) targets+=(antennatracker); continue ;;
+            periph) targets+=(AP_Periph); continue ;;
+            bootloader) bootloader=1; targets+=(bootloader); continue ;;
+            all) targets+=(plane copter heli rover sub antennatracker blimp); continue ;;
+        esac
+        if [[ "$known_boards" == *" $w "* ]]; then
+            (( board_opt )) && die "board given twice: -b $board and '$w'"
+            board="$w"; board_opt=1
+        elif [[ "$waf_cmds" == *" $w "* ]]; then
+            targets+=("$w")
+        else
+            hint="$(tr ' ' '\n' <<<"$known_boards" | grep -iF -- "$w" | head -5 | tr '\n' ' ' || true)"
+            die "'$w' is neither a board nor a waf target.${hint:+ Boards matching: $hint}
+  Targets: plane copter heli rover sub blimp tracker periph bootloader tests examples replay tool all
+  Boards: $(basename "$0") --list-boards"
+        fi
+    done
+fi
 DOCKER_IMAGE="${ARDUPILOT_DOCKER_IMAGE:-ardupilot-build-arm}"
 if [[ "$use_docker" == auto ]]; then
     use_docker=0
@@ -216,8 +244,12 @@ if (( use_docker )); then
             [[ -z "$gid" ]] || usb+=(--group-add "$gid")
         done
     fi
+    # a git worktree keeps its repository data outside the checkout: mount it too, or git fails in the container
+    gitdir_mount=()
+    git_common="$(cd "$AP_DIR" && cd "$(git rev-parse --git-common-dir)" && pwd)"
+    [[ "$git_common" == "$AP_DIR"/* ]] || gitdir_mount=(-v "$git_common:$git_common")
     exec docker run --rm "${tty[@]}" "${usb[@]}" -u "$(id -u):$(id -g)" -e HOME=/tmp -e BUILD_IN_DOCKER=1 -e JOBS="$JOBS" \
-        -e ARDUPILOT_VENV=/opt/venv -v "$AP_DIR:$AP_DIR" -w "$AP_DIR" "$DOCKER_IMAGE" \
+        -e ARDUPILOT_VENV=/opt/venv -v "$AP_DIR:$AP_DIR" "${gitdir_mount[@]}" -w "$AP_DIR" "$DOCKER_IMAGE" \
         "$AP_DIR/$(basename "${BASH_SOURCE[0]}")" "${orig_args[@]}"
 fi
 
