@@ -9,6 +9,13 @@ branch, rebased with `git rebase --onto`.
 The target is ArduPlane with QuadPlane (three-rotor tilt-rotor) on the `EVIS_FC` board (STM32F405, 1 MB
 flash), tested in SITL against LabFlight (`../labflight`). Build with `build.sh` (see [README.md](README.md)).
 
+## ArduPilot reference
+
+[adum/ardupilot-helper.md](adum/ardupilot-helper.md) is a third-party ArduPilot reference skill (MIT, source in
+its header), set up for this fork. Read it before answering ArduPilot firmware, parameter, MAVLink, Lua or
+dataflash-log questions. Check facts against this checkout (`adum-master`, Plane-4.7.3), not GitHub `master`.
+Where it disagrees with this file or ADUM_FORK.md, those win.
+
 ## Which rules apply where
 
 - **Code** (anything under `libraries/`, `ArduPlane/`, other vehicle folders, `Tools/AP_Bootloader/`,
