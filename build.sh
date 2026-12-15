@@ -144,7 +144,16 @@ AP_DIR="$(cd "$AP_DIR" && pwd)"
 # commands, other waf commands pass through, anything else is an error.
 if (( ${#words[@]} )); then
     wafpy="$VENV/bin/python3"; [[ -x "$wafpy" ]] || wafpy=python3
-    known_boards=" $(cd "$AP_DIR" && "$wafpy" ./waf list_boards 2>/dev/null | grep -v "finished successfully" | tr -s ' \n' ' ') "
+    board_list_err="$(mktemp)"
+    known_boards=" $(cd "$AP_DIR" && "$wafpy" ./waf list_boards 2>"$board_list_err" | grep -v "finished successfully" | tr -s ' \n' ' ') "
+    if [[ "$known_boards" == "  " ]]; then
+        # empty list: waf failed, show why instead of calling every word an unknown board
+        board_list_msg="$(cat "$board_list_err")"
+        rm -f "$board_list_err"
+        die "'waf list_boards' printed no boards using $wafpy:
+$board_list_msg"
+    fi
+    rm -f "$board_list_err"
     waf_cmds=" $(cd "$AP_DIR" && "$wafpy" ./waf --help 2>/dev/null \
         | sed -nE 's/^  ([A-Za-z_][A-Za-z0-9_-]*) +: .*/\1/p' | tr '\n' ' ') "
     for w in "${words[@]}"; do
