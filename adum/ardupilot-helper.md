@@ -23,7 +23,7 @@ The same content is also used as a project-level `CLAUDE.md` for users running C
 > - **Target firmware branch / tag:** `Plane-4.7.3` (fork branch `adum-master`)   <!-- Use the exact branch name on github.com/ArduPilot/ardupilot -->
 > - **Frame:** QuadPlane, three-rotor tilt-rotor
 > - **Reference aircraft:** ADUM aircraft (tested in SITL against LabFlight, `../labflight`)
-> - **Autopilot hardware:** `EVIS_FC` (STM32F405, 1 MB flash, BMI270 IMU, DPS310 baro, no compass)
+> - **Autopilot hardware:** `EVIS_FC` (STM32F405, 1 MB flash, BMI270 IMU, DPS310 baro, no compass). **No Lua scripting on EVIS_FC for now** (1 MB flash; scripting needs ≥2 MB): don't propose Lua solutions for the board unless asked; SITL may still run Lua
 > - **Notable peripherals:** _e.g. DroneCAN ESCs (vendor + model), DroneCAN GPS, smart battery_
 > - **Sample dataflash log path:** _e.g._ `C:\path\to\sample.BIN` _— used as a default when the user says "the log"_
 > - **Local ArduPilot clone path:** `/home/mstrakl/Documents/Adum/ardupilot` — prefer reading from disk over fetching from GitHub
